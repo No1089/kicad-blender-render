@@ -834,7 +834,7 @@ def setup_render(args):
         if device == "CPU":
             log("no usable GPU backend, rendering on CPU")
             if args.device == "gpu":
-                raise SystemExit("--device gpu requested but no GPU backend found")
+                raise SystemExit("Error: --device gpu requested but no GPU backend found")
     cy.device = device
 
 
@@ -920,11 +920,15 @@ def kicad_viewport(pcb_path, name):
     names = [v.get("name") for v in vps]
     vp = next((v for v in vps if v.get("name") == name), None)
     if vp is None:
-        raise SystemExit(f"viewport '{name}' not in {pro}; saved viewports: {names}")
+        raise SystemExit(f"Error: viewport '{name}' not in {pro}; saved viewports: {names}")
     m = vp.get("matrix")
+    if m is None and "xx" in vp:
+        # KiCad 10: flat keys "<col><row>" from glm (xx..ww), so "w?" is the translation column;
+        # stacked row by row this is the column-major layout handled below
+        m = [[vp.get(c + r, 0.0) for r in "xyzw"] for c in "xyzw"]
     flat = np.array(m, dtype=float).ravel()
     if flat.size != 16:
-        raise SystemExit(f"viewport '{name}': unexpected matrix {m!r}")
+        raise SystemExit(f"Error: viewport '{name}': unexpected matrix {m!r}")
     A = flat.reshape(4, 4)
     # Column-major (glm) puts translation in the last row; row-major in the last column.
     if np.allclose(A[:3, 3], 0) and not np.allclose(A[3, :3], 0):
@@ -1325,7 +1329,7 @@ def main():
     args = parse_args()
     shots = [{}]
     if not args.shots and not args.out:
-        raise SystemExit("--out or --shots is required")
+        raise SystemExit("Error: --out or --shots is required")
     if args.shots:
         shots = json.load(open(args.shots))
         log(f"{len(shots)} shots in one session")
@@ -1334,7 +1338,7 @@ def main():
         a = copy.copy(args)
         for key, val in shot.items():
             if key not in SHOT_KEYS:
-                raise SystemExit(f"shot {k + 1}: unknown key {key!r}")
+                raise SystemExit(f"Error: shot {k + 1}: unknown key {key!r}")
             setattr(a, key, val)
         if len(shots) > 1:
             log(f"=== shot {k + 1}/{len(shots)}: {shot}")
