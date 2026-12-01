@@ -525,6 +525,40 @@ def cull_offboard_faces(layer_objs, bmap):
     log(f"culled {total} off-board layer faces")
 
 
+def drop_duplicate_models(refs):
+    """A footprint that lists the same 3D model twice (same file, same offset) exports two
+    coincident copies: their surfaces z-fight in Cycles and look blotchy. Keep one.
+    Different models on one footprint (connector + mated cable) are kept."""
+    def signature(node):
+        sig = []
+        for o in [node] + list(node.children_recursive):
+            if o.type != "MESH":
+                continue
+            bb = [o.matrix_world @ Vector(c) for c in o.bound_box]
+            lo = tuple(round(min(v[i] for v in bb), 7) for i in range(3))
+            hi = tuple(round(max(v[i] for v in bb), 7) for i in range(3))
+            sig.append((len(o.data.vertices), len(o.data.polygons), lo, hi))
+        return tuple(sorted(sig))
+    seen, doomed, dup_refs = {}, set(), set()
+    for o in list(bpy.context.scene.objects):
+        ref = o.name.split(".")[0]
+        if ref not in refs or (o.parent is not None and o.parent.name.split(".")[0] == ref):
+            continue  # only footprint nodes, not meshes inside them
+        sig = signature(o)
+        if not sig:
+            continue
+        if (ref, sig) in seen:
+            doomed.add(o)
+            doomed.update(o.children_recursive)
+            dup_refs.add(ref)
+        else:
+            seen[(ref, sig)] = o
+    for o in doomed:
+        bpy.data.objects.remove(o, do_unlink=True)
+    if dup_refs:
+        log(f"dropped duplicate 3D models (listed twice in the footprint): {' '.join(sorted(dup_refs))}")
+
+
 def jitter_placement(pads_json, imp, rng):
     """Real reflow leaves parts slightly skewed/offset; THT parts stay put."""
     if imp <= 0:
@@ -1000,6 +1034,7 @@ def build_scene(args):
         pads_json["all_pads"] = pads_json["pads"]
         pads_json["pads"] = [p for p in pads_json["pads"] if p["ref"] not in offboard]
         log(f"hid {len(offboard)} off-board footprints ({gone} objects): {' '.join(sorted(offboard))}")
+    drop_duplicate_models(REFS)
     imported = list(bpy.context.scene.objects)
 
     # Board layers are meshes named "<board>_<layer>" hanging directly off the root,
